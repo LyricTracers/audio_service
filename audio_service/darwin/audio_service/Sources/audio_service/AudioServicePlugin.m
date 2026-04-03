@@ -7,8 +7,10 @@ static FlutterMethodChannel *handlerChannel = nil;
 static FlutterResult startResult = nil;
 
 static MPRemoteCommandCenter *commandCenter = nil;
-static MPNowPlayingSession *nowPlayingSession API_AVAILABLE(ios(16.0), tvos(16.0)) = nil;
-static AVPlayer *dummyPlayer API_AVAILABLE(ios(16.0), tvos(16.0)) = nil;
+#if TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
+static MPNowPlayingSession *nowPlayingSession API_AVAILABLE(ios(16.0)) = nil;
+static AVPlayer *dummyPlayer API_AVAILABLE(ios(16.0)) = nil;
+#endif
 
 static NSMutableDictionary *mediaItem = nil;
 static long actionBits = 0;
@@ -84,9 +86,10 @@ static NSMutableDictionary *nowPlayingInfo = nil;
 }
 
 - (void)activateAudioSession {
+#if TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *error = nil;
-    if (@available(iOS 11.0, macOS 10.13, *)) {
+    if (@available(iOS 11.0, *)) {
         [session setCategory:AVAudioSessionCategoryPlayback
                   mode:AVAudioSessionModeDefault
                options:AVAudioSessionCategoryOptionMixWithOthers
@@ -95,12 +98,14 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         [session setCategory:AVAudioSessionCategoryPlayback error:&error];
     }
     [session setActive:YES error:&error];
+#endif
 }
 
 - (void)activateCommandCenter {
     [self activateAudioSession];
 
-    if (@available(iOS 16.0, tvos 16.0, *)) {
+#if TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
+    if (@available(iOS 16.0, *)) {
         if (!dummyPlayer) {
             dummyPlayer = [[AVPlayer alloc] init];
         }
@@ -113,6 +118,9 @@ static NSMutableDictionary *nowPlayingInfo = nil;
     } else {
         commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
     }
+#else
+    commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
+#endif
 
     commands = [NSMutableArray arrayWithArray:@[
         commandCenter.stopCommand,
@@ -215,11 +223,12 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         result(@{});
 
     } else if ([@"setMediaItem" isEqualToString:call.method]) {
-        mediaItem = call.arguments[@"mediaItem"];
+        NSDictionary *args = (NSDictionary *)call.arguments;
+        mediaItem = args[@"mediaItem"];
         NSString* artUri = mediaItem[@"artUri"];
         artwork = nil;
         if (![artUri isEqual:[NSNull null]]) {
-            NSString* artCacheFilePath = [NSNull null];
+            id artCacheFilePath = [NSNull null];
             NSDictionary* extras = mediaItem[@"extras"];
             if (![extras isEqual:[NSNull null]]) {
                 artCacheFilePath = extras[@"artCacheFile"];
@@ -275,10 +284,12 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         _controlsUpdated = NO;
         startResult = nil;
         commandCenter = nil;
-        if (@available(iOS 16.0, tvos 16.0, *)) {
+#if TARGET_OS_IPHONE || TARGET_OS_MACCATALYST
+        if (@available(iOS 16.0, *)) {
             nowPlayingSession = nil;
             dummyPlayer = nil;
         }
+#endif
         result(@{});
     } else {
         result(FlutterMethodNotImplemented);
@@ -323,7 +334,7 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         updated |= [self updateNowPlayingField:MPMediaItemPropertyAlbumTitle value:mediaItem[@"album"]];
         updated |= [self updateNowPlayingField:MPMediaItemPropertyArtist value:mediaItem[@"artist"]];
         NSNumber *duration = mediaItem[@"duration"];
-        if (duration == [NSNull null]) duration = @0;
+        if ([duration isEqual:[NSNull null]]) duration = @0;
         updated |= [self updateNowPlayingField:MPMediaItemPropertyPlaybackDuration value:@([duration doubleValue] / 1000.0)];
         if (@available(iOS 3.0, macOS 10.13.2, *)) {
             updated |= [self updateNowPlayingField:MPMediaItemPropertyArtwork value:artwork];
@@ -363,8 +374,9 @@ static NSMutableDictionary *nowPlayingInfo = nil;
 
 - (void)updateControl:(enum MediaAction)action {
     if (action >= commands.count) return;
-    MPRemoteCommand *command = commands[action];
-    if (command == [NSNull null]) return;
+    id commandObj = commands[action];
+    if ([commandObj isEqual:[NSNull null]]) return;
+    MPRemoteCommand *command = (MPRemoteCommand *)commandObj;
 
     BOOL enable = ((actionBits >> action) & 1);
     if (_controlsUpdated && enable == command.enabled) return;
